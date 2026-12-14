@@ -224,6 +224,11 @@ export function App() {
               {n.label}
             </button>
           ))}
+          {cloudProfile?.role === 'admin' && (
+            <button aria-current={screen === 'admin' ? 'page' : undefined} onClick={() => go('admin')}>
+              Admin
+            </button>
+          )}
         </nav>
         <div className="nav-end">
           {isCloudEnabled() && (
@@ -246,9 +251,6 @@ export function App() {
           >
             <Icon name={isDark ? 'sun' : 'moon'} />
           </button>
-          <a className="icon-btn" href="https://github.com/PaulJoshi/OpenKeys" target="_blank" rel="noreferrer" aria-label="OpenKeys on GitHub" title="Free and open source, MIT licensed">
-            <Icon name="github" />
-          </a>
         </div>
       </header>
       <main className="main" id="main" tabIndex={-1}>

@@ -5,7 +5,7 @@ import { kvGet, kvSet } from '../core/progress/db';
 import type { CloudProfile } from '../core/cloud/auth';
 import { syncAllProgress } from '../core/cloud/syncProgress';
 
-export type Screen = 'today' | 'library' | 'practice' | 'course' | 'drills' | 'editor' | 'progress' | 'settings' | 'free';
+export type Screen = 'today' | 'library' | 'practice' | 'course' | 'drills' | 'editor' | 'progress' | 'settings' | 'free' | 'admin';
 
 export interface Toast {
   id: number;

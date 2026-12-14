@@ -73,6 +73,9 @@ export async function signUpWithUsername(
     return { profile: null, needsEmailConfirm: true };
   }
   const profile = await fetchProfile(data.user.id);
+  if (!profile) {
+    throw new Error('Account created, but failed to load profile (check Supabase table permissions).');
+  }
   return { profile, needsEmailConfirm: false };
 }
 

@@ -9,6 +9,7 @@ import { Today } from './Today';
 import { Course } from './Course';
 import { Drills } from './Drills';
 import { ProgressScreen } from './Progress';
+import { AdminScreen } from './Admin';
 
 export const SCREENS: Partial<Record<Screen, () => ReactNode>> = {
   today: () => <Today />,
@@ -20,4 +21,5 @@ export const SCREENS: Partial<Record<Screen, () => ReactNode>> = {
   editor: () => <Editor />,
   progress: () => <ProgressScreen />,
   settings: () => <SettingsScreen />,
+  admin: () => <AdminScreen />,
 };

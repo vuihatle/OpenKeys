@@ -179,3 +179,42 @@ export async function softDeleteCloudScore(id: string): Promise<void> {
     .eq('id', id);
   if (error) throw new Error(error.message);
 }
+
+export interface AdminUserEntry {
+  id: string;
+  username: string;
+  email: string;
+  role: 'user' | 'admin';
+  createdAt: string;
+}
+
+export async function listAllCloudScores(): Promise<CloudScoreEntry[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from('scores')
+    .select('id, owner_id, owner_username, title, composer, difficulty, tags, visibility, rejection_reason, score_json, updated_at')
+    .is('deleted_at', null)
+    .order('updated_at', { ascending: false })
+    .limit(200);
+  if (error || !data) return [];
+  return (data as ScoreRow[]).map(toEntry);
+}
+
+export async function listAllProfiles(): Promise<AdminUserEntry[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from('profiles')
+    .select('id, username, email, role, created_at')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error || !data) return [];
+  return data.map((u) => ({
+    id: u.id as string,
+    username: u.username as string,
+    email: u.email as string,
+    role: u.role === 'admin' ? 'admin' : 'user',
+    createdAt: u.created_at as string,
+  }));
+}

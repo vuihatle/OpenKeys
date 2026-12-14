@@ -330,3 +330,18 @@ create policy "daily_practice_own"
   on public.daily_practice for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- 10. Explicit table privileges for anon & authenticated (RLS still enforces row-level access)
+grant usage on schema public to anon, authenticated;
+grant select on public.app_config, public.scores to anon, authenticated;
+grant select, update on public.profiles to authenticated;
+grant insert, update, delete on public.app_config, public.scores to authenticated;
+grant select, insert, update, delete on
+  public.user_settings,
+  public.practice_sessions,
+  public.measure_stats,
+  public.reviews,
+  public.lessons,
+  public.daily_practice
+to authenticated;
+
