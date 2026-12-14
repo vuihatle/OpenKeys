@@ -10,7 +10,7 @@ const HOP_SAMPLES = Math.round(MODEL_RATE * 0.16); // evaluate every ~160 ms
 
 type InMsg =
   | { type: 'init'; modelUrl: string; sampleRate: number; minSnrDb?: number }
-  | { type: 'audio'; samples: Float32Array; time: number; floorDb: number }
+  | { type: 'audio'; samples: Float32Array; time: number; floorDb: number; tonal?: boolean }
   | { type: 'config'; minSnrDb: number }
   | { type: 'reset' };
 
@@ -90,6 +90,10 @@ async function ensureModel() {
   loading = true;
   postMessage({ type: 'status', status: 'loading' });
   try {
+    const tf = await import('@tensorflow/tfjs');
+    // WebGL in a Web Worker can hang on shader compilation / OffscreenCanvas on some browsers; CPU is deterministic.
+    await tf.setBackend('cpu');
+    await tf.ready();
     bpMod = await import('@spotify/basic-pitch');
     model = new bpMod.BasicPitch(modelUrl);
     await model.model;
@@ -106,7 +110,9 @@ async function runEval() {
   const buf = readWindow();
   const tailDb = rmsDb(buf, HOP_SAMPLES * 2);
   // Skip AI inference completely during silence / room noise below gate.
-  if (tailDb - latestFloorDb < Math.max(8, minSnrDb - 3)) return;
+  if (tailDb - latestFloorDb < Math.max(8, minSnrDb - 3)) {
+    return;
+  }
 
   busy = true;
   const evalEndTime = latestTime;
@@ -130,9 +136,9 @@ async function runEval() {
     const timed = bpMod.noteFramesToTime(poly);
 
     const emitted: AiDetectedNote[] = [];
-    // Only emit notes whose onset falls in the recent active portion of the window (avoid edge artifacts).
-    const minValidStart = Math.max(0, windowSec - 0.55);
-    const maxValidStart = Math.max(0, windowSec - 0.04);
+    // Only emit notes whose onset falls in the window (deduplicated by recentOnsets).
+    const minValidStart = 0.02;
+    const maxValidStart = Math.max(0, windowSec - 0.03);
 
     for (const n of timed) {
       if (n.startTimeSeconds < minValidStart || n.startTimeSeconds > maxValidStart) continue;
@@ -156,8 +162,8 @@ async function runEval() {
     if (emitted.length > 0) {
       postMessage({ type: 'notes', notes: emitted });
     }
-  } catch {
-    // Ignore transient inference errors on edge buffers.
+  } catch (err) {
+    postMessage({ type: 'status', status: 'error', error: err instanceof Error ? err.message : String(err) });
   } finally {
     busy = false;
   }

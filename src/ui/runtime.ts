@@ -46,6 +46,7 @@ class Runtime {
   readonly micStatus = new Emitter<string>();
   readonly calibrationChanged = new Emitter<CalibrationData>();
   private meterThrottle = 0;
+  private lastAiNoteAt = 0;
 
   constructor() {
     this.register(this.virtual);
@@ -144,12 +145,14 @@ class Runtime {
         calibratedFloorDb: c.noiseFloorDb ?? null,
         pitchFrame: s.range.low < 31 ? 4096 : 2048,
       });
+      const rms = 0.015 + Math.max(0, s.detector.onsetMinSnrDb - 12) * 0.005;
+      this.mic.rmsThreshold = rms;
       this.mic.ai.setParams({
         minSnrDb: s.detector.onsetMinSnrDb,
         octaveOffset: s.octaveOffset + (c.octaveOffset ?? 0),
         range: s.range,
       });
-      this.mic.setUseAi(s.micEngine === 'ai', s.detector.onsetMinSnrDb);
+      this.mic.setEngine(s.micEngine, s.detector.onsetMinSnrDb);
     }
   }
 
@@ -163,7 +166,8 @@ class Runtime {
       analyzer: { spectrumEvery: 2, pitchFrame: s.range.low < 31 ? 4096 : 2048 },
       tracker: {},
     });
-    mic.useAi = s.micEngine === 'ai';
+    mic.engine = s.micEngine;
+    mic.rmsThreshold = 0.015 + Math.max(0, s.detector.onsetMinSnrDb - 12) * 0.005;
     this.mic = mic;
     this.register(mic);
     mic.onStatus((st) => this.micStatus.emit(st));
@@ -252,16 +256,18 @@ class Runtime {
     if (now - this.meterThrottle < 33) return;
     this.meterThrottle = now;
     const live = this.mic?.tracker.live;
-    const has = !!live && live.midi > 0;
+    const useAi = !!this.mic?.useAi;
+    const has = !useAi && !!live && live.midi > 0;
+    const keepAiNote = useAi && now - this.lastAiNoteAt < 650;
     const octave = (getSettings().octaveOffset + (this.calibration.octaveOffset ?? 0)) * 12;
     meter.set({
       ...meter.value,
       source: 'mic',
       levelDb: f.levelDb,
       floorDb: f.floorDb,
-      noteName: has ? nameOf(Math.round(live.midi) - octave) : null,
-      cents: has ? live.cents : null,
-      confidence: has ? live.clarity : 0,
+      noteName: has ? nameOf(Math.round(live.midi) - octave) : keepAiNote ? meter.value.noteName : null,
+      cents: has ? live.cents : keepAiNote ? 0 : null,
+      confidence: has ? live.clarity : keepAiNote ? meter.value.confidence : 0,
       active: true,
     });
   }
@@ -277,10 +283,13 @@ class Runtime {
       // Keys light up with MIDI and computer-key/on-screen input (the judge then turns them green
       // or red). Raw mic detections do not: the microphone picks up too much noise as notes.
       if (e.source !== 'mic') liveKeys.press(e.midi, 'down');
+      if (e.source === 'mic' && this.mic?.useAi) this.lastAiNoteAt = performance.now();
       meter.set({
         ...meter.value,
         source: e.source,
-        noteName: e.source === 'mic' ? meter.value.noteName : midiToName(e.midi),
+        noteName: e.source === 'mic' && !this.mic?.useAi ? meter.value.noteName : midiToName(e.midi),
+        cents: e.source === 'mic' && this.mic?.useAi ? 0 : meter.value.cents,
+        confidence: e.source === 'mic' && this.mic?.useAi ? (e.confidence ?? 0.9) : meter.value.confidence,
         lastVelocity: e.velocity ?? null,
         active: true,
       });

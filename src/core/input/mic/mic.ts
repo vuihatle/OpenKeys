@@ -6,6 +6,7 @@ import { unpackFrame, FRAME_FIELDS, type AnalysisFrame } from './frames';
 import { LOG_BIN_COUNT } from './spectrum';
 import type { AnalyzerConfig } from './analyzer';
 import { BasicPitchStream } from './basicPitchStream';
+import { detectPitchYIN } from './directYin';
 import workletUrl from '../../../worklets/analysis.worklet.ts?worker&url';
 
 export type MicPreset = 'laptop' | 'phone' | 'usb' | 'line';
@@ -39,7 +40,11 @@ export class MicInput implements InputPlugin {
   readonly recorded = new Emitter<{ samples: Float32Array; sampleRate: number }>();
   readonly tracker: MonoTracker;
   readonly ai = new BasicPitchStream();
-  useAi = false;
+  engine: 'yin' | 'ai' | 'dsp' = 'yin';
+  rmsThreshold = 0.014;
+  get useAi(): boolean {
+    return this.engine === 'ai';
+  }
   warnings: MicWarnings | null = null;
   /** Emit NoteEvents from the mono tracker (off while score-informed detection judges). */
   emitNotes = true;
@@ -49,6 +54,9 @@ export class MicInput implements InputPlugin {
   private node: AudioWorkletNode | null = null;
   private src: MediaStreamAudioSourceNode | null = null;
   private hpFilter: BiquadFilterNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private rafId = 0;
+  private directBuf = new Float32Array(2048);
   private sink: GainNode | null = null;
   private moduleLoaded = false;
 
@@ -62,7 +70,7 @@ export class MicInput implements InputPlugin {
   ) {
     this.tracker = new MonoTracker(opts.tracker);
     this.ai.notes.on((e) => {
-      if (this.useAi && this.emitNotes) this.ev.emit(e);
+      if (this.engine === 'ai' && this.emitNotes) this.ev.emit(e);
     });
   }
 
@@ -137,18 +145,94 @@ export class MicInput implements InputPlugin {
     this.hpFilter.type = 'highpass';
     this.hpFilter.frequency.value = 55;
     this.hpFilter.Q.value = 0.707;
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
     // Keep the node pulled by the graph without making a sound.
     this.sink = this.ctx.createGain();
     this.sink.gain.value = 0;
     this.src.connect(this.hpFilter);
+    this.hpFilter.connect(this.analyser);
     this.hpFilter.connect(this.node);
     this.node.connect(this.sink);
     this.sink.connect(this.ctx.destination);
     this.tracker.reset();
     this.setStatus('running');
-    if (this.useAi) {
+    this.applyEngineState();
+  }
+
+  private applyEngineState(): void {
+    if (this.status !== 'running') return;
+    this.stopDirectLoop();
+    if (this.engine === 'ai') {
       this.ai.start(this.ctx.sampleRate, this.opts.analyzer.onsetMinSnrDb ?? 15);
-      this.node.port.postMessage({ type: 'stream', on: true });
+      this.node?.port.postMessage({ type: 'stream', on: true });
+    } else {
+      this.node?.port.postMessage({ type: 'stream', on: false });
+      this.ai.reset();
+      if (this.engine === 'yin') this.startDirectLoop();
+    }
+  }
+
+  private startDirectLoop(): void {
+    if (!this.analyser || this.rafId) return;
+    let candidateMidi: number | null = null;
+    let candidateCount = 0;
+    let activeMidi: number | null = null;
+    const tick = () => {
+      if (this.status !== 'running' || this.engine !== 'yin' || !this.analyser) {
+        this.rafId = 0;
+        return;
+      }
+      this.analyser.getFloatTimeDomainData(this.directBuf);
+      const res = detectPitchYIN(this.directBuf, this.ctx.sampleRate, this.rmsThreshold, 0.16, this.tracker.opts.a4);
+      const t = this.ctx.currentTime - this.tracker.opts.latency;
+      if (res.midi !== null) {
+        if (res.midi === candidateMidi) candidateCount++;
+        else {
+          candidateMidi = res.midi;
+          candidateCount = 1;
+        }
+        if (candidateCount >= 2) {
+          const outMidi = res.midi - 12 * this.tracker.opts.octaveOffset;
+          this.tracker.live = { midi: res.midi, clarity: 0.9, cents: res.cents };
+          if (activeMidi !== outMidi) {
+            if (activeMidi !== null && this.emitNotes) {
+              this.ev.emit({ kind: 'noteOff', midi: activeMidi, time: t, velocity: 0, confidence: 0.9, source: 'mic' });
+            }
+            activeMidi = outMidi;
+            if (this.emitNotes) {
+              this.ev.emit({
+                kind: 'noteOn',
+                midi: outMidi,
+                time: t,
+                velocity: Math.min(1, Math.max(0.25, res.rms * 8)),
+                confidence: 0.9,
+                source: 'mic',
+                cents: res.cents,
+              });
+            }
+          }
+        }
+      } else {
+        candidateMidi = null;
+        candidateCount = 0;
+        this.tracker.live = { midi: 0, clarity: 0, cents: 0 };
+        if (activeMidi !== null) {
+          if (this.emitNotes) {
+            this.ev.emit({ kind: 'noteOff', midi: activeMidi, time: t, velocity: 0, confidence: 0.9, source: 'mic' });
+          }
+          activeMidi = null;
+        }
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private stopDirectLoop(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
     }
   }
 
@@ -163,14 +247,14 @@ export class MicInput implements InputPlugin {
         const si = idx.indexOf(i);
         if (spec && si >= 0) f.spectrum = spec.subarray(si * LOG_BIN_COUNT, (si + 1) * LOG_BIN_COUNT);
         this.frames.emit(f);
-        if (!this.useAi) {
+        if (this.engine === 'dsp') {
           const events = this.tracker.push(f);
           if (this.emitNotes) for (const e of events) this.ev.emit(e);
         }
       }
     } else if (m.type === 'stream') {
-      if (this.useAi) {
-        this.ai.pushAudio(m.samples as Float32Array, m.time as number, m.floorDb as number);
+      if (this.engine === 'ai') {
+        this.ai.pushAudio(m.samples as Float32Array, m.time as number, m.floorDb as number, Boolean(m.tonal));
       }
     } else if (m.type === 'stats') {
       this.stats.emit(m as unknown as MicStats);
@@ -184,13 +268,11 @@ export class MicInput implements InputPlugin {
     if (p.onsetMinSnrDb !== undefined) this.ai.setParams({ minSnrDb: p.onsetMinSnrDb });
   }
 
-  setUseAi(on: boolean, minSnrDb = 15): void {
-    this.useAi = on;
-    if (this.status === 'running') {
-      this.node?.port.postMessage({ type: 'stream', on });
-      if (on) this.ai.start(this.ctx.sampleRate, minSnrDb);
-      else this.ai.reset();
-    }
+  setEngine(engine: 'yin' | 'ai' | 'dsp', minSnrDb = 15): void {
+    if (this.engine === engine) return;
+    this.engine = engine;
+    this.opts.analyzer.onsetMinSnrDb = minSnrDb;
+    this.applyEngineState();
   }
 
   setTracker(p: Partial<MonoTrackerOptions>): void {
@@ -202,8 +284,10 @@ export class MicInput implements InputPlugin {
   }
 
   stop(): void {
+    this.stopDirectLoop();
     this.ai.stop();
     this.src?.disconnect();
+    this.analyser?.disconnect();
     this.hpFilter?.disconnect();
     this.node?.disconnect();
     this.sink?.disconnect();
@@ -212,6 +296,7 @@ export class MicInput implements InputPlugin {
     this.stream = null;
     this.node = null;
     this.src = null;
+    this.analyser = null;
     this.hpFilter = null;
     this.sink = null;
     if (this.status !== 'denied' && this.status !== 'unsupported') this.setStatus('idle');

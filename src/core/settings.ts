@@ -11,7 +11,7 @@ export interface Settings {
   inputSource: InputSource;
   micDeviceId: string | null;
   micPreset: MicPreset;
-  micEngine: 'ai' | 'dsp';
+  micEngine: 'yin' | 'ai' | 'dsp';
   midiInputName: string | null;
   midiOutputName: string | null;
   /** 0 = all channels, else 1-16 */
@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inputSource: 'virtual',
   micDeviceId: null,
   micPreset: 'laptop',
-  micEngine: 'ai',
+  micEngine: 'yin',
   midiInputName: null,
   midiOutputName: null,
   midiChannel: 0,

@@ -31,6 +31,7 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
   const [heard, setHeard] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState(runtime.mic?.ai.status ?? 'idle');
   const [measuringNoise, setMeasuringNoise] = useState(false);
+  const [testingPlayback, setTestingPlayback] = useState(false);
   const [noiseResult, setNoiseResult] = useState<string | null>(null);
 
   useEffect(() => {
@@ -90,6 +91,29 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
       setNoiseResult('Room was too noisy during measurement — try again or raise the Noise Gate slider.');
     }
     setMeasuringNoise(false);
+  };
+
+  const testMicPlayback = async () => {
+    const mic = runtime.mic;
+    if (!mic || testingPlayback) return;
+    setTestingPlayback(true);
+    setNoiseResult('Recording 3s… play a few piano keys!');
+    const eng = await runtime.ensureAudio();
+    const off = mic.recorded.on(({ samples, sampleRate }) => {
+      off();
+      const buf = eng.ctx.createBuffer(1, samples.length, sampleRate);
+      buf.copyToChannel(new Float32Array(samples), 0);
+      const src = eng.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(eng.ctx.destination);
+      src.start();
+      setNoiseResult('Playing back what the mic actually heard…');
+      src.onended = () => setTestingPlayback(false);
+    });
+    mic.record(true);
+    await new Promise((r) => setTimeout(r, 3000));
+    mic.record(false);
+    setTimeout(() => { off(); setTestingPlayback(false); }, 4000);
   };
 
   return (
@@ -166,23 +190,28 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                   <div>
                     <strong>Detection Engine</strong>
                     <div className="small muted">
-                      {s.micEngine === 'ai'
-                        ? aiStatus === 'ready'
-                          ? 'AI Polyphonic (Basic Pitch) is ready — supports chords & ignores fan noise.'
-                          : aiStatus === 'loading'
-                            ? 'Loading Basic Pitch AI model…'
-                            : aiStatus === 'error'
-                              ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
-                              : 'AI Polyphonic (Basic Pitch)'
-                        : 'Fast DSP (YIN) — ultra-low latency for quiet rooms.'}
+                      {s.micEngine === 'yin'
+                        ? 'Direct YIN (~32 ms, zero onset lag — best for single notes & melodies).'
+                        : s.micEngine === 'ai'
+                          ? aiStatus === 'ready'
+                            ? 'AI Polyphonic (Basic Pitch WebGL) is ready — supports chords.'
+                            : aiStatus === 'loading'
+                              ? 'Loading Basic Pitch AI model…'
+                              : aiStatus === 'error'
+                                ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
+                                : 'AI Polyphonic (Basic Pitch)'
+                          : 'Score DSP (YIN + SpectralFlux) — for quiet rooms.'}
                     </div>
                   </div>
                   <div className="seg" aria-label="Mic detection engine">
+                    <button type="button" aria-pressed={s.micEngine === 'yin'} onClick={() => update({ micEngine: 'yin' })}>
+                      Direct YIN (Fast)
+                    </button>
                     <button type="button" aria-pressed={s.micEngine === 'ai'} onClick={() => update({ micEngine: 'ai' })}>
-                      AI (Basic Pitch)
+                      AI (Chords)
                     </button>
                     <button type="button" aria-pressed={s.micEngine === 'dsp'} onClick={() => update({ micEngine: 'dsp' })}>
-                      Fast DSP
+                      Score DSP
                     </button>
                   </div>
                 </div>
@@ -201,6 +230,7 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                       const val = Number(e.target.value);
                       update({ detector: { ...s.detector, onsetMinSnrDb: val } });
                       runtime.mic?.tune({ onsetMinSnrDb: val });
+                      if (runtime.mic) runtime.mic.rmsThreshold = 0.015 + Math.max(0, val - 12) * 0.005;
                     }}
                   />
                   <span className="hint">Raise if background noise triggers false notes; lower if soft piano notes are missed.</span>
@@ -208,6 +238,14 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                 <div className="row" style={{ gap: 8, alignItems: 'center' }}>
                   <button type="button" className="btn small" onClick={() => void measureRoomNoise()} disabled={measuringNoise}>
                     {measuringNoise ? 'Measuring quiet room (2s)…' : 'Auto-calibrate room noise (2s)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => void testMicPlayback()}
+                    disabled={testingPlayback}
+                  >
+                    {testingPlayback ? 'Recording / Playing…' : 'Test mic audio (3s)'}
                   </button>
                   <button
                     type="button"
@@ -268,23 +306,28 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                   <div>
                     <strong>Detection Engine</strong>
                     <div className="small muted">
-                      {s.micEngine === 'ai'
-                        ? aiStatus === 'ready'
-                          ? 'AI Polyphonic (Basic Pitch) is ready — supports chords & ignores fan noise.'
-                          : aiStatus === 'loading'
-                            ? 'Loading Basic Pitch AI model…'
-                            : aiStatus === 'error'
-                              ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
-                              : 'AI Polyphonic (Basic Pitch)'
-                        : 'Fast DSP (YIN) — ultra-low latency for quiet rooms.'}
+                      {s.micEngine === 'yin'
+                        ? 'Direct YIN (~32 ms, zero onset lag — best for single notes & melodies).'
+                        : s.micEngine === 'ai'
+                          ? aiStatus === 'ready'
+                            ? 'AI Polyphonic (Basic Pitch WebGL) is ready — supports chords.'
+                            : aiStatus === 'loading'
+                              ? 'Loading Basic Pitch AI model…'
+                              : aiStatus === 'error'
+                                ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
+                                : 'AI Polyphonic (Basic Pitch)'
+                          : 'Score DSP (YIN + SpectralFlux) — for quiet rooms.'}
                     </div>
                   </div>
                   <div className="seg" aria-label="Mic detection engine">
+                    <button type="button" aria-pressed={s.micEngine === 'yin'} onClick={() => update({ micEngine: 'yin' })}>
+                      Direct YIN (Fast)
+                    </button>
                     <button type="button" aria-pressed={s.micEngine === 'ai'} onClick={() => update({ micEngine: 'ai' })}>
-                      AI (Basic Pitch)
+                      AI (Chords)
                     </button>
                     <button type="button" aria-pressed={s.micEngine === 'dsp'} onClick={() => update({ micEngine: 'dsp' })}>
-                      Fast DSP
+                      Score DSP
                     </button>
                   </div>
                 </div>
@@ -303,6 +346,7 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                       const val = Number(e.target.value);
                       update({ detector: { ...s.detector, onsetMinSnrDb: val } });
                       runtime.mic?.tune({ onsetMinSnrDb: val });
+                      if (runtime.mic) runtime.mic.rmsThreshold = 0.015 + Math.max(0, val - 12) * 0.005;
                     }}
                   />
                   <span className="hint">Raise if background noise triggers false notes; lower if soft piano notes are missed.</span>
@@ -310,6 +354,14 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                 <div className="row" style={{ gap: 8, alignItems: 'center' }}>
                   <button type="button" className="btn small" onClick={() => void measureRoomNoise()} disabled={measuringNoise}>
                     {measuringNoise ? 'Measuring quiet room (2s)…' : 'Auto-calibrate room noise (2s)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => void testMicPlayback()}
+                    disabled={testingPlayback}
+                  >
+                    {testingPlayback ? 'Recording / Playing…' : 'Test mic audio (3s)'}
                   </button>
                   <button
                     type="button"

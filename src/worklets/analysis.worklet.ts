@@ -106,7 +106,13 @@ class AnalysisProcessor extends AudioWorkletProcessor {
         this.streamBuf = [];
         this.streamLen = 0;
         this.port.postMessage(
-          { type: 'stream', samples: out, time: currentTime + (ch.length - 1) / sampleRate, floorDb: this.analyzer.noiseFloorDb },
+          {
+            type: 'stream',
+            samples: out,
+            time: currentTime + (ch.length - 1) / sampleRate,
+            floorDb: this.analyzer.noiseFloorDb,
+            tonal: frames.some((f) => f.f0 > 0 || f.onset),
+          },
           [out.buffer],
         );
       }
