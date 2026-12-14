@@ -10,6 +10,10 @@ import { CalibrationWizard } from './calibration/CalibrationWizard';
 import { DevPanel } from './dev/DevPanel';
 import { QuickCheck } from './calibration/QuickCheck';
 import { Icon } from './components/Icon';
+import { AuthModal } from './components/AuthModal';
+import { useDark } from './hooks';
+import { getSupabase, isCloudEnabled } from '../core/cloud/client';
+import { fetchProfile } from '../core/cloud/auth';
 
 const NAV: { id: Screen; label: string }[] = [
   { id: 'today', label: 'Today' },
@@ -33,11 +37,17 @@ export function App() {
   const screen = useApp((s) => s.screen);
   const go = useApp((s) => s.go);
   const theme = useApp((s) => s.settings.theme);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const isDark = useDark();
   const loadSettings = useApp((s) => s.loadSettings);
   const [screens, setScreens] = useState<Partial<Record<Screen, () => ReactNode>>>({});
   const pendingImport = useApp((s) => s.pendingImport);
   const calibrationOpen = useApp((s) => s.calibrationOpen);
   const quickCheckOpen = useApp((s) => s.quickCheckOpen);
+  const authModalOpen = useApp((s) => s.authModalOpen);
+  const cloudProfile = useApp((s) => s.cloudProfile);
+  const cloudSyncing = useApp((s) => s.cloudSyncing);
+  const syncNow = useApp((s) => s.syncNow);
   const setApp = useApp((s) => s.set);
   const debug = useApp((s) => s.settings.debug) || new URLSearchParams(location.search).has('debug');
   const [dragging, setDragging] = useState(false);
@@ -52,6 +62,31 @@ export function App() {
     // Screens are loaded lazily so the shell paints fast.
     void import('./screens/index').then((m) => setScreens(m.SCREENS));
   }, [loadSettings]);
+
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    let active = true;
+    const syncSession = async (userId: string | undefined) => {
+      if (!active) return;
+      if (!userId) {
+        setApp({ cloudProfile: null });
+        return;
+      }
+      const profile = await fetchProfile(userId);
+      if (!active) return;
+      setApp({ cloudProfile: profile });
+      if (profile) void syncNow();
+    };
+    void sb.auth.getSession().then(({ data }) => syncSession(data.session?.user?.id));
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+      void syncSession(session?.user?.id);
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [setApp, syncNow]);
 
   useEffect(() => {
     if (theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -191,6 +226,26 @@ export function App() {
           ))}
         </nav>
         <div className="nav-end">
+          {isCloudEnabled() && (
+            <button
+              type="button"
+              className={cloudProfile ? 'btn small' : 'btn small primary'}
+              onClick={() => setApp({ authModalOpen: true })}
+              title={cloudProfile ? `Signed in as @${cloudProfile.username}` : 'Sign in or create an account to sync'}
+            >
+              <Icon name="user" size={16} />
+              <span>{cloudSyncing ? 'Syncing…' : cloudProfile ? `@${cloudProfile.username}` : 'Sign in / Register'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => updateSettings({ theme: isDark ? 'light' : 'dark' })}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            <Icon name={isDark ? 'sun' : 'moon'} />
+          </button>
           <a className="icon-btn" href="https://github.com/PaulJoshi/OpenKeys" target="_blank" rel="noreferrer" aria-label="OpenKeys on GitHub" title="Free and open source, MIT licensed">
             <Icon name="github" />
           </a>
@@ -205,6 +260,7 @@ export function App() {
       {debug && <DevPanel />}
       {quickCheckOpen && <QuickCheck onClose={() => setApp({ quickCheckOpen: false })} />}
       {calibrationOpen && <CalibrationWizard onClose={() => setApp({ calibrationOpen: false })} />}
+      {authModalOpen && <AuthModal onClose={() => setApp({ authModalOpen: false })} />}
     </div>
   );
 }

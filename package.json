@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
+    "@supabase/supabase-js": "^2.120.0",
     "@tonejs/midi": "^2.0.28",
     "abcjs": "^6.7.1",
     "dexie": "^4.4.6",

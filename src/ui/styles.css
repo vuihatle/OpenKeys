@@ -35,46 +35,54 @@
 }
 
 /*
- * Dark theme. The design system is light-only; dark is its inversion using only system neutrals:
- * ink canvas, charcoal "stage", white text, ash hairlines.
+ * Dark theme: deep obsidian-purple canvas, dark violet cards, neon purple primary accents,
+ * lavender & warm amber hand highlights.
  */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --surface-canvas: var(--ok-ink);
-    --surface-soft: var(--ok-charcoal);
-    --surface-inverse: var(--ok-white);
-    --color-primary: var(--ok-white);
-    --color-on-primary: var(--ok-ink);
-    --text-primary: var(--ok-white);
-    --text-body: var(--ok-white);
-    --text-soft: var(--ok-hairline-soft);
-    --text-secondary: var(--ok-stone);
-    --text-tertiary: var(--ok-mute);
-    --border-hairline: var(--ok-ash);
-    --border-hairline-soft: var(--ok-ash);
-    --feedback-success: var(--ok-green-bright);
-    --focus-halo: 0 0 0 12px var(--ok-charcoal);
-    --elevation-inset: inset 0 -1px 0 var(--ok-charcoal);
+    --surface-canvas: #090612;
+    --surface-soft: #161026;
+    --surface-inverse: #ffffff;
+    --color-primary: #8b5cf6;
+    --color-on-primary: #ffffff;
+    --text-primary: #f8f7fc;
+    --text-body: #f3f1fa;
+    --text-soft: #c4b5fd;
+    --text-secondary: #9b8ec0;
+    --text-tertiary: #6d618f;
+    --border-hairline: #2d224a;
+    --border-hairline-soft: #211838;
+    --feedback-success: #22c55e;
+    --feedback-info: #a855f7;
+    --hand-r: #ffb366;
+    --hand-l: #a78bfa;
+    --key-bed: #090612;
+    --focus-halo: 0 0 0 12px rgba(139, 92, 246, 0.22);
+    --elevation-inset: inset 0 -1px 0 #211838;
     color-scheme: dark;
   }
 }
 
 :root[data-theme='dark'] {
-  --surface-canvas: var(--ok-ink);
-  --surface-soft: var(--ok-charcoal);
-  --surface-inverse: var(--ok-white);
-  --color-primary: var(--ok-white);
-  --color-on-primary: var(--ok-ink);
-  --text-primary: var(--ok-white);
-  --text-body: var(--ok-white);
-  --text-soft: var(--ok-hairline-soft);
-  --text-secondary: var(--ok-stone);
-  --text-tertiary: var(--ok-mute);
-  --border-hairline: var(--ok-ash);
-  --border-hairline-soft: var(--ok-ash);
-  --feedback-success: var(--ok-green-bright);
-  --focus-halo: 0 0 0 12px var(--ok-charcoal);
-  --elevation-inset: inset 0 -1px 0 var(--ok-charcoal);
+  --surface-canvas: #090612;
+  --surface-soft: #161026;
+  --surface-inverse: #ffffff;
+  --color-primary: #8b5cf6;
+  --color-on-primary: #ffffff;
+  --text-primary: #f8f7fc;
+  --text-body: #f3f1fa;
+  --text-soft: #c4b5fd;
+  --text-secondary: #9b8ec0;
+  --text-tertiary: #6d618f;
+  --border-hairline: #2d224a;
+  --border-hairline-soft: #211838;
+  --feedback-success: #22c55e;
+  --feedback-info: #a855f7;
+  --hand-r: #ffb366;
+  --hand-l: #a78bfa;
+  --key-bed: #090612;
+  --focus-halo: 0 0 0 12px rgba(139, 92, 246, 0.22);
+  --elevation-inset: inset 0 -1px 0 #211838;
   color-scheme: dark;
 }
 
@@ -772,6 +780,28 @@ input[type='range'],
   height: 6px;
   border-radius: var(--radius-full);
   background: var(--ok-stone);
+}
+:root[data-theme='dark'] .key.up-R,
+:root[data-theme='dark'] .key.play-R {
+  color: var(--ok-ink);
+}
+:root[data-theme='dark'] .key.middle-c {
+  box-shadow: inset 0 0 0 2px #a855f7;
+}
+:root[data-theme='dark'] .key.middle-c::after {
+  background: #a855f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .key.up-R,
+  :root:not([data-theme='light']) .key.play-R {
+    color: var(--ok-ink);
+  }
+  :root:not([data-theme='light']) .key.middle-c {
+    box-shadow: inset 0 0 0 2px #a855f7;
+  }
+  :root:not([data-theme='light']) .key.middle-c::after {
+    background: #a855f7;
+  }
 }
 
 /* ---------- practice ---------- */

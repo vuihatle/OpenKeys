@@ -19,16 +19,16 @@ export const OK = {
   purpleSoft: '#beaffd',
 } as const;
 
-/** Surfaces and marks for the piano-roll style canvases, in light and inverted (dark) themes. */
+/** Surfaces and marks for the piano-roll style canvases, in light and dark (neon purple) themes. */
 export function canvasColors(dark: boolean) {
   return {
-    bg: dark ? OK.ink : OK.white,
-    lane: dark ? OK.charcoal : OK.softCloud,
-    line: dark ? OK.ash : OK.hairlineSoft,
-    text: dark ? OK.stone : OK.mute,
-    head: dark ? OK.white : OK.ink,
-    /** Right hand = "play this" blue; left hand = soft purple accent. */
-    R: OK.blue,
-    L: OK.purpleSoft,
+    bg: dark ? '#090612' : OK.white,
+    lane: dark ? '#140e24' : OK.softCloud,
+    line: dark ? '#2a1f45' : OK.hairlineSoft,
+    text: dark ? '#8d80ab' : OK.mute,
+    head: dark ? '#a855f7' : OK.ink,
+    /** Light: right = blue, left = soft purple. Dark: right = warm amber, left = lavender purple. */
+    R: dark ? '#ffb366' : OK.blue,
+    L: dark ? '#a78bfa' : OK.purpleSoft,
   };
 }

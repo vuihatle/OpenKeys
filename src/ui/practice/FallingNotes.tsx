@@ -28,7 +28,8 @@ export function FallingNotes({ score, low, high, hands, lookAheadSec, dark, show
     const geo = new Map(keyboardLayout(low, high).map((k) => [k.midi, k]));
     const notes = [...score.notes].sort((a, b) => a.startBeat - b.startBeat);
     const maxDur = Math.max(4, ...notes.map((n) => n.durationBeats));
-    const col = { ...canvasColors(dark), hit: dark ? OK.white : OK.ink };
+    const baseCol = canvasColors(dark);
+    const col = { ...baseCol, hit: baseCol.head };
     const practised = (h: string) => hands === 'both' || h === hands || (h === 'unknown' && hands === 'R');
     let raf = 0;
     let w = 0;

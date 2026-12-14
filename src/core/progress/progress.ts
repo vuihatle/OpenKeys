@@ -10,7 +10,11 @@ const MASTERY_ALPHA = 0.35;
 export async function recordTake(score: Score, take: TakeResult, opts: { lessonId?: string | null; minStarsToUnlock?: number } = {}): Promise<void> {
   const db = getDb();
   const now = Date.now();
+  const syncId = typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${now}-${Math.random().toString(36).slice(2, 10)}`;
   const session: SessionRecord = {
+    syncId,
     scoreId: score.id,
     scoreTitle: score.title,
     startedAt: take.startedAt || now,

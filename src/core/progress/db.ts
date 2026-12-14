@@ -26,6 +26,8 @@ export interface CalibrationRecord {
 
 export interface SessionRecord {
   id?: number;
+  /** Client-generated UUID for idempotent multi-device cloud sync. */
+  syncId?: string;
   scoreId: string;
   scoreTitle: string;
   startedAt: number;
@@ -113,6 +115,9 @@ export class OpenKeysDB extends Dexie {
       lessons: 'lessonId',
       takes: '++id, createdAt, scoreId',
       daily: 'date',
+    });
+    this.version(2).stores({
+      sessions: '++id, syncId, scoreId, startedAt',
     });
   }
 }
