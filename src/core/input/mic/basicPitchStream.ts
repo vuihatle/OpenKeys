@@ -3,6 +3,8 @@ import { Emitter } from '../../emitter';
 
 export type AiDetectorStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+const MODEL_RATE = 22050;
+const WINDOW_SAMPLES = Math.round(MODEL_RATE * 1.2);
 const HOP_SAMPLES = Math.round(MODEL_RATE * 0.14);
 
 /**
