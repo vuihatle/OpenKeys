@@ -30,7 +30,7 @@ export const DEFAULT_MONO_OPTIONS: MonoTrackerOptions = {
   medianFrames: 3,
   hysteresisCents: 12,
   pitchWaitMax: 0.09,
-  minClarity: 0.5,
+  minClarity: 0.58,
   dynamics: { softSnrDb: 18, loudSnrDb: 45 },
   range: { low: 21, high: 108 },
 };
@@ -172,6 +172,8 @@ export class MonoTracker {
     if (amb) confidence *= 0.6;
     if (recent.length < 2) confidence *= 0.75;
     if (interrupted) confidence *= 0.9;
+    // Reject non-tonal noise / wind gusts that lack pitch stability or harmonic clarity.
+    if (clarity < o.minClarity || agree < 0.6 || confidence < 0.5) return [];
     // App's own sound leaking into the mic: ignore weak attacks on pitches it is playing.
     const leak = o.appSounding?.(p.onset - o.latency) ?? [];
     if (leak.includes(midi) && p.strength < 2.5) return [];
@@ -198,7 +200,7 @@ export class MonoTracker {
   /** Pitch changes (or a sound starts) without a detected onset: lower confidence. */
   private trackWithoutOnset(f: AnalysisFrame): NoteEvent[] {
     const o = this.opts;
-    if (!(f.f0 > 0) || f.clarity < 0.75 || f.levelDb - f.floorDb < o.dynamics.softSnrDb * 0.8) {
+    if (!(f.f0 > 0) || f.clarity < 0.9 || f.levelDb - f.floorDb < Math.max(20, o.dynamics.softSnrDb)) {
       this.run = null;
       return [];
     }
@@ -214,7 +216,7 @@ export class MonoTracker {
       this.run.clarity.push(f.clarity);
       this.run.db.push(f.levelDb);
     }
-    if (this.run.m.length < 5) return [];
+    if (this.run.m.length < 10) return [];
     const med = median(this.run.m);
     const midi = Math.round(med);
     // A new note has energy; a decaying tail of the last note (or of a damped note) does not.

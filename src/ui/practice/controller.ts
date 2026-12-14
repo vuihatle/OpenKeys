@@ -138,9 +138,10 @@ class PracticeController {
         ? { startBeat: score.measures[r?.startMeasure ?? 0].startBeat, endBeat: score.measures[r?.endMeasure ?? score.measures.length - 1].startBeat + score.measures[r?.endMeasure ?? score.measures.length - 1].lengthBeats }
         : null;
 
-    // Mic mode judges with score-informed evidence; mono notes only assist the detector.
+    // Mic DSP mode judges with score-informed evidence; AI mode emits polyphonic NoteEvents directly.
     const mic = runtime.mic;
-    const scoreInformed = source === 'mic' && !!mic && opts.mode !== 'listen';
+    const scoreInformed = source === 'mic' && !!mic && opts.mode !== 'listen' && s.micEngine !== 'ai';
+    if (mic) mic.emitNotes = !scoreInformed;
     if (scoreInformed && mic) {
       const d = s.detector;
       const cal = runtime.calibration;

@@ -387,6 +387,8 @@ export class ScoreInformedDetector {
     }
 
     if (o.virtualFor) return;
+    // Do not emit wrong-note guesses on weak background noise.
+    if (o.snrDb < 16) return;
     // Wrong notes: candidates (neighbours of expected notes, best guesses for unexplained fresh
     // peaks) are scored only on partials that the expected/app notes do NOT explain.
     const app = opt.appSounding?.(o.time) ?? [];
@@ -403,18 +405,18 @@ export class ScoreInformedDetector {
       if (free < 2) continue;
       const ev = this.strictEvidence(c, fAfter, covered);
       const rise = this.partialRise(c, fBefore, fAfter, undefined, covered);
-      // Its fundamental (or, in the bass, 2nd partial) and at least one more unexplained partial
+      // Its fundamental (or, in the bass, 2nd partial) and at least two more unexplained partials
       // must stand out clearly, and they must be freshly struck.
-      if (ev.fundamental && ev.n >= 2 && rise >= 4 && ev.s >= opt.wrongNoteThreshold) scored.push({ c, s: ev.s });
+      if (ev.fundamental && ev.n >= 3 && rise >= 6 && ev.s >= opt.wrongNoteThreshold) scored.push({ c, s: ev.s });
     }
-    // Keep the strongest candidate per region (a wrong key produces one note, not its harmonics).
+    // Keep only the strongest candidate per region (prevents overtone/noise stacks).
     scored.sort((a, b) => b.s - a.s);
     const taken: number[] = [];
     for (const x of scored) {
       if (taken.some((t) => Math.abs(t - x.c) <= 2 || Math.abs(t - x.c) === 12 || Math.abs(t - x.c) === 19 || Math.abs(t - x.c) === 24)) continue;
       taken.push(x.c);
       out.wrong.push({ kind: 'noteOn', midi: x.c - 12 * opt.octaveOffset, time: judged, velocity: vel, confidence: clamp(x.s, 0, 0.95), source: 'mic' });
-      if (taken.length >= 3) break;
+      if (taken.length >= 1) break;
     }
   }
 

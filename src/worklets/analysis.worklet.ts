@@ -25,6 +25,7 @@ declare function registerProcessor(name: string, ctor: new (options: { processor
 type Msg =
   | { type: 'tune'; params: Partial<AnalyzerConfig> }
   | { type: 'record'; on: boolean }
+  | { type: 'stream'; on: boolean }
   | { type: 'ping' };
 
 class AnalysisProcessor extends AudioWorkletProcessor {
@@ -33,6 +34,9 @@ class AnalysisProcessor extends AudioWorkletProcessor {
   private recording = false;
   private rec: Float32Array[] = [];
   private recLen = 0;
+  private streaming = false;
+  private streamBuf: Float32Array[] = [];
+  private streamLen = 0;
   private lastFrame = -1;
   private underruns = 0;
   private maxCost = 0;
@@ -50,6 +54,10 @@ class AnalysisProcessor extends AudioWorkletProcessor {
       else if (m.type === 'record') {
         this.recording = m.on;
         if (!m.on) this.flushRecording();
+      } else if (m.type === 'stream') {
+        this.streaming = m.on;
+        this.streamBuf = [];
+        this.streamLen = 0;
       }
     };
   }
@@ -84,6 +92,24 @@ class AnalysisProcessor extends AudioWorkletProcessor {
       this.rec.push(new Float32Array(ch));
       this.recLen += ch.length;
       if (this.recLen >= sampleRate * 2) this.flushRecording();
+    }
+    if (this.streaming) {
+      this.streamBuf.push(new Float32Array(ch));
+      this.streamLen += ch.length;
+      if (this.streamLen >= 1024) {
+        const out = new Float32Array(this.streamLen);
+        let o = 0;
+        for (const b of this.streamBuf) {
+          out.set(b, o);
+          o += b.length;
+        }
+        this.streamBuf = [];
+        this.streamLen = 0;
+        this.port.postMessage(
+          { type: 'stream', samples: out, time: currentTime + (ch.length - 1) / sampleRate, floorDb: this.analyzer.noiseFloorDb },
+          [out.buffer],
+        );
+      }
     }
     // Post every ~2 hops to keep message overhead low but latency small.
     if (this.pending.length >= 2 || (this.pending.length && this.pending[this.pending.length - 1].onset)) this.post();

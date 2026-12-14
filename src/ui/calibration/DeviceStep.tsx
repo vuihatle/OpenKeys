@@ -7,6 +7,9 @@ import { webMidiSupported } from '../../core/input/midi/midi';
 import type { InputSource } from '../../core/types';
 import type { MicPreset } from '../../core/settings';
 import { Result } from './CalibrationWizard';
+import { computeNoiseFloor } from '../../core/calibration/compute';
+import { saveCalibration } from '../../core/calibration/store';
+import { DEFAULT_DETECTOR_PARAMS } from '../../core/input/mic/params';
 import { midiToName } from '../../core/music';
 import { Icon } from '../components/Icon';
 
@@ -26,11 +29,20 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [midiInputs, setMidiInputs] = useState<string[]>([]);
   const [heard, setHeard] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState(runtime.mic?.ai.status ?? 'idle');
+  const [measuringNoise, setMeasuringNoise] = useState(false);
+  const [noiseResult, setNoiseResult] = useState<string | null>(null);
 
   useEffect(() => {
     const offs = [runtime.micStatus.on((x) => setMicStatus(x as typeof micStatus)), runtime.midiStatus.on((x) => setMidiStatus(x as typeof midiStatus))];
     return () => offs.forEach((o) => o());
   }, []);
+  useEffect(() => {
+    const ai = runtime.mic?.ai;
+    if (!ai) return;
+    setAiStatus(ai.status);
+    return ai.statusChanges.on(setAiStatus);
+  }, [micStatus, s.micEngine]);
   useEffect(() => {
     if (micStatus === 'running') void listMicDevices().then(setDevices);
   }, [micStatus]);
@@ -43,7 +55,9 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
   useEffect(
     () =>
       runtime.bus.events.on((e) => {
-        if (e.kind === 'noteOn' && e.source === s.inputSource) setHeard(midiToName(e.midi));
+        if (e.kind === 'noteOn' && e.source === s.inputSource && (e.confidence ?? 1) >= 0.55) {
+          setHeard(midiToName(e.midi));
+        }
       }),
     [s.inputSource],
   );
@@ -52,6 +66,30 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
     setHeard(null);
     update({ inputSource: src });
     if (src !== 'mic') runtime.stopMic();
+  };
+
+  const measureRoomNoise = async () => {
+    const mic = runtime.mic;
+    if (!mic || measuringNoise) return;
+    setMeasuringNoise(true);
+    setNoiseResult(null);
+    const levels: number[] = [];
+    const off = mic.frames.on((f) => levels.push(f.levelDb));
+    await new Promise((r) => setTimeout(r, 2000));
+    off();
+    const res = computeNoiseFloor(levels);
+    if (!res.unsteady) {
+      await saveCalibration(runtime.profile, { noiseFloorDb: res.floorDb });
+      await runtime.reloadCalibration();
+      if (res.floorDb > -45 && s.detector.onsetMinSnrDb < 18) {
+        update({ detector: { ...s.detector, onsetMinSnrDb: 18 } });
+        runtime.mic?.tune({ onsetMinSnrDb: 18 });
+      }
+      setNoiseResult(`Room noise calibrated (${res.floorDb.toFixed(0)} dB).`);
+    } else {
+      setNoiseResult('Room was too noisy during measurement — try again or raise the Noise Gate slider.');
+    }
+    setMeasuringNoise(false);
   };
 
   return (
@@ -123,6 +161,69 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                 <Result kind="good">Raw audio: echo cancellation, noise suppression and auto gain are off.</Result>
               )}
               <InputMeter />
+              <div className="card" style={{ padding: 12 }}>
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                  <div>
+                    <strong>Detection Engine</strong>
+                    <div className="small muted">
+                      {s.micEngine === 'ai'
+                        ? aiStatus === 'ready'
+                          ? 'AI Polyphonic (Basic Pitch) is ready — supports chords & ignores fan noise.'
+                          : aiStatus === 'loading'
+                            ? 'Loading Basic Pitch AI model…'
+                            : aiStatus === 'error'
+                              ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
+                              : 'AI Polyphonic (Basic Pitch)'
+                        : 'Fast DSP (YIN) — ultra-low latency for quiet rooms.'}
+                    </div>
+                  </div>
+                  <div className="seg" aria-label="Mic detection engine">
+                    <button type="button" aria-pressed={s.micEngine === 'ai'} onClick={() => update({ micEngine: 'ai' })}>
+                      AI (Basic Pitch)
+                    </button>
+                    <button type="button" aria-pressed={s.micEngine === 'dsp'} onClick={() => update({ micEngine: 'dsp' })}>
+                      Fast DSP
+                    </button>
+                  </div>
+                </div>
+                <label className="field" style={{ marginBottom: 8 }}>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span>Noise Gate (ignore room noise)</span>
+                    <strong>{s.detector.onsetMinSnrDb} dB</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={12}
+                    max={30}
+                    step={1}
+                    value={Math.max(12, s.detector.onsetMinSnrDb)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      update({ detector: { ...s.detector, onsetMinSnrDb: val } });
+                      runtime.mic?.tune({ onsetMinSnrDb: val });
+                    }}
+                  />
+                  <span className="hint">Raise if background noise triggers false notes; lower if soft piano notes are missed.</span>
+                </label>
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <button type="button" className="btn small" onClick={() => void measureRoomNoise()} disabled={measuringNoise}>
+                    {measuringNoise ? 'Measuring quiet room (2s)…' : 'Auto-calibrate room noise (2s)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    onClick={() => {
+                      update({ detector: { ...DEFAULT_DETECTOR_PARAMS } });
+                      runtime.mic?.tune(DEFAULT_DETECTOR_PARAMS);
+                      setHeard(null);
+                      setNoiseResult('Reset to recommended mic defaults (15 dB).');
+                    }}
+                  >
+                    Reset defaults
+                  </button>
+                  {noiseResult && <span className="small muted">{noiseResult}</span>}
+                </div>
+              </div>
             </>
           )}
         </>
@@ -162,6 +263,69 @@ export function DeviceStep({ onNext }: { onNext: () => void }) {
                 </label>
               )}
               <InputMeter />
+              <div className="card" style={{ padding: 12 }}>
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                  <div>
+                    <strong>Detection Engine</strong>
+                    <div className="small muted">
+                      {s.micEngine === 'ai'
+                        ? aiStatus === 'ready'
+                          ? 'AI Polyphonic (Basic Pitch) is ready — supports chords & ignores fan noise.'
+                          : aiStatus === 'loading'
+                            ? 'Loading Basic Pitch AI model…'
+                            : aiStatus === 'error'
+                              ? `AI error: ${runtime.mic?.ai.errorMessage ?? 'failed'}`
+                              : 'AI Polyphonic (Basic Pitch)'
+                        : 'Fast DSP (YIN) — ultra-low latency for quiet rooms.'}
+                    </div>
+                  </div>
+                  <div className="seg" aria-label="Mic detection engine">
+                    <button type="button" aria-pressed={s.micEngine === 'ai'} onClick={() => update({ micEngine: 'ai' })}>
+                      AI (Basic Pitch)
+                    </button>
+                    <button type="button" aria-pressed={s.micEngine === 'dsp'} onClick={() => update({ micEngine: 'dsp' })}>
+                      Fast DSP
+                    </button>
+                  </div>
+                </div>
+                <label className="field" style={{ marginBottom: 8 }}>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span>Noise Gate (ignore room noise)</span>
+                    <strong>{s.detector.onsetMinSnrDb} dB</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={12}
+                    max={30}
+                    step={1}
+                    value={Math.max(12, s.detector.onsetMinSnrDb)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      update({ detector: { ...s.detector, onsetMinSnrDb: val } });
+                      runtime.mic?.tune({ onsetMinSnrDb: val });
+                    }}
+                  />
+                  <span className="hint">Raise if background noise triggers false notes; lower if soft piano notes are missed.</span>
+                </label>
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <button type="button" className="btn small" onClick={() => void measureRoomNoise()} disabled={measuringNoise}>
+                    {measuringNoise ? 'Measuring quiet room (2s)…' : 'Auto-calibrate room noise (2s)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    onClick={() => {
+                      update({ detector: { ...DEFAULT_DETECTOR_PARAMS } });
+                      runtime.mic?.tune(DEFAULT_DETECTOR_PARAMS);
+                      setHeard(null);
+                      setNoiseResult('Reset to recommended mic defaults (15 dB).');
+                    }}
+                  >
+                    Reset defaults
+                  </button>
+                  {noiseResult && <span className="small muted">{noiseResult}</span>}
+                </div>
+              </div>
             </>
           )}
           {midiStatus === 'denied' && <Result kind="bad">MIDI access was blocked. Allow it in the site settings (lock icon in the address bar).</Result>}

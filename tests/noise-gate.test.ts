@@ -37,4 +37,23 @@ describe('noise gate', () => {
     expect(onsets({ onsetMinSnrDb: 22 })).toEqual([]);
     expect(onsets({}, { onsetMinSnrDb: 22 })).toEqual([]);
   });
+
+  it('rejects broadband wind gusts with no tonal pitch', () => {
+    const a = new MicAnalyzer({ ...defaultAnalyzerConfig(SR), spectrumEvery: 0 });
+    const x = new Float32Array(SR * 3);
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    // Quiet room for 1.5s, then a sudden +20 dB broadband wind gust for 1.5s.
+    for (let i = 0; i < x.length; i++) {
+      const amp = i < SR * 1.5 ? 0.001 : 0.012;
+      x[i] = amp * rand();
+    }
+    const out: number[] = [];
+    for (let i = 0; i + 128 <= x.length; i += 128) {
+      for (const f of a.push(x.subarray(i, i + 128), (i + 128) / SR)) {
+        if (f.onset || f.f0 > 0) out.push(f.time);
+      }
+    }
+    expect(out).toEqual([]);
+  });
 });

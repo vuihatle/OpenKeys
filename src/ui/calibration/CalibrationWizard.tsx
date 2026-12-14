@@ -31,7 +31,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export function CalibrationWizard({ onClose, only }: { onClose: () => void; only?: StepId }) {
   const source = useApp((s) => s.settings.inputSource);
-  const steps = STEPS.filter((s) => (source === 'mic' ? s.mic : source === 'midi' ? s.midi : s.id === 'device' || s.id === 'latency' || s.id === 'done'));
+  const [advanced, setAdvanced] = useState(!!only);
+  const steps = STEPS.filter((s) => {
+    if (source === 'mic') {
+      if (!advanced) return s.id === 'device' || s.id === 'done';
+      return s.mic;
+    }
+    if (source === 'midi') return s.midi;
+    return s.id === 'device' || s.id === 'latency' || s.id === 'done';
+  });
   const [idx, setIdx] = useState(only ? Math.max(0, steps.findIndex((s) => s.id === only)) : 0);
   const step = steps[idx] ?? steps[steps.length - 1];
   const next = () => (only ? onClose() : setIdx((i) => Math.min(steps.length - 1, i + 1)));
@@ -40,9 +48,16 @@ export function CalibrationWizard({ onClose, only }: { onClose: () => void; only
     <div className="modal-back" role="dialog" aria-modal="true" aria-label="Calibration">
       <div className="modal" style={{ maxWidth: 760 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span className="muted small">
-            {only ? 'Calibration' : `Step ${idx + 1} of ${steps.length}`} · {source === 'mic' ? 'Microphone' : source === 'midi' ? 'MIDI keyboard' : 'Computer keys'}
-          </span>
+          <div className="row" style={{ gap: 10 }}>
+            <span className="muted small">
+              {only ? 'Calibration' : `Step ${idx + 1} of ${steps.length}`} · {source === 'mic' ? 'Microphone' : source === 'midi' ? 'MIDI keyboard' : 'Computer keys'}
+            </span>
+            {source === 'mic' && !only && (
+              <button type="button" className="btn ghost small" onClick={() => { setAdvanced((a) => !a); setIdx(0); }}>
+                {advanced ? 'Quick setup' : 'Advanced steps'}
+              </button>
+            )}
+          </div>
           <button className="btn ghost small" onClick={onClose} aria-label="Close calibration">
             <Icon name="x" />
           </button>

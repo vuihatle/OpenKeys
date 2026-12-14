@@ -5,6 +5,7 @@ import { MonoTracker, type MonoTrackerOptions } from './mono';
 import { unpackFrame, FRAME_FIELDS, type AnalysisFrame } from './frames';
 import { LOG_BIN_COUNT } from './spectrum';
 import type { AnalyzerConfig } from './analyzer';
+import { BasicPitchStream } from './basicPitchStream';
 import workletUrl from '../../../worklets/analysis.worklet.ts?worker&url';
 
 export type MicPreset = 'laptop' | 'phone' | 'usb' | 'line';
@@ -37,6 +38,8 @@ export class MicInput implements InputPlugin {
   readonly stats = new Emitter<MicStats>();
   readonly recorded = new Emitter<{ samples: Float32Array; sampleRate: number }>();
   readonly tracker: MonoTracker;
+  readonly ai = new BasicPitchStream();
+  useAi = false;
   warnings: MicWarnings | null = null;
   /** Emit NoteEvents from the mono tracker (off while score-informed detection judges). */
   emitNotes = true;
@@ -45,6 +48,7 @@ export class MicInput implements InputPlugin {
   private stream: MediaStream | null = null;
   private node: AudioWorkletNode | null = null;
   private src: MediaStreamAudioSourceNode | null = null;
+  private hpFilter: BiquadFilterNode | null = null;
   private sink: GainNode | null = null;
   private moduleLoaded = false;
 
@@ -57,6 +61,9 @@ export class MicInput implements InputPlugin {
     },
   ) {
     this.tracker = new MonoTracker(opts.tracker);
+    this.ai.notes.on((e) => {
+      if (this.useAi && this.emitNotes) this.ev.emit(e);
+    });
   }
 
   onEvent(cb: (e: NoteEvent) => void) {
@@ -125,14 +132,24 @@ export class MicInput implements InputPlugin {
     }
     this.node.port.onmessage = (e: MessageEvent) => this.onMessage(e.data);
     this.src = this.ctx.createMediaStreamSource(this.stream);
+    // High-pass at 55 Hz to cut room rumble, fan/AC noise, 50 Hz hum, and desk bumps.
+    this.hpFilter = this.ctx.createBiquadFilter();
+    this.hpFilter.type = 'highpass';
+    this.hpFilter.frequency.value = 55;
+    this.hpFilter.Q.value = 0.707;
     // Keep the node pulled by the graph without making a sound.
     this.sink = this.ctx.createGain();
     this.sink.gain.value = 0;
-    this.src.connect(this.node);
+    this.src.connect(this.hpFilter);
+    this.hpFilter.connect(this.node);
     this.node.connect(this.sink);
     this.sink.connect(this.ctx.destination);
     this.tracker.reset();
     this.setStatus('running');
+    if (this.useAi) {
+      this.ai.start(this.ctx.sampleRate, this.opts.analyzer.onsetMinSnrDb ?? 15);
+      this.node.port.postMessage({ type: 'stream', on: true });
+    }
   }
 
   private onMessage(m: { type: string } & Record<string, unknown>) {
@@ -146,8 +163,14 @@ export class MicInput implements InputPlugin {
         const si = idx.indexOf(i);
         if (spec && si >= 0) f.spectrum = spec.subarray(si * LOG_BIN_COUNT, (si + 1) * LOG_BIN_COUNT);
         this.frames.emit(f);
-        const events = this.tracker.push(f);
-        if (this.emitNotes) for (const e of events) this.ev.emit(e);
+        if (!this.useAi) {
+          const events = this.tracker.push(f);
+          if (this.emitNotes) for (const e of events) this.ev.emit(e);
+        }
+      }
+    } else if (m.type === 'stream') {
+      if (this.useAi) {
+        this.ai.pushAudio(m.samples as Float32Array, m.time as number, m.floorDb as number);
       }
     } else if (m.type === 'stats') {
       this.stats.emit(m as unknown as MicStats);
@@ -158,6 +181,16 @@ export class MicInput implements InputPlugin {
 
   tune(p: Partial<AnalyzerConfig>): void {
     this.node?.port.postMessage({ type: 'tune', params: p });
+    if (p.onsetMinSnrDb !== undefined) this.ai.setParams({ minSnrDb: p.onsetMinSnrDb });
+  }
+
+  setUseAi(on: boolean, minSnrDb = 15): void {
+    this.useAi = on;
+    if (this.status === 'running') {
+      this.node?.port.postMessage({ type: 'stream', on });
+      if (on) this.ai.start(this.ctx.sampleRate, minSnrDb);
+      else this.ai.reset();
+    }
   }
 
   setTracker(p: Partial<MonoTrackerOptions>): void {
@@ -169,7 +202,9 @@ export class MicInput implements InputPlugin {
   }
 
   stop(): void {
+    this.ai.stop();
     this.src?.disconnect();
+    this.hpFilter?.disconnect();
     this.node?.disconnect();
     this.sink?.disconnect();
     this.node?.port.close();
@@ -177,6 +212,7 @@ export class MicInput implements InputPlugin {
     this.stream = null;
     this.node = null;
     this.src = null;
+    this.hpFilter = null;
     this.sink = null;
     if (this.status !== 'denied' && this.status !== 'unsupported') this.setStatus('idle');
   }

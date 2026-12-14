@@ -11,6 +11,7 @@ export interface Settings {
   inputSource: InputSource;
   micDeviceId: string | null;
   micPreset: MicPreset;
+  micEngine: 'ai' | 'dsp';
   midiInputName: string | null;
   midiOutputName: string | null;
   /** 0 = all channels, else 1-16 */
@@ -58,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inputSource: 'virtual',
   micDeviceId: null,
   micPreset: 'laptop',
+  micEngine: 'ai',
   midiInputName: null,
   midiOutputName: null,
   midiChannel: 0,
@@ -95,6 +97,10 @@ export const DEFAULT_SETTINGS: Settings = {
 export function mergeSettings(stored: Partial<Settings> | undefined): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
   s.detector = { ...DEFAULT_DETECTOR_PARAMS, ...(stored?.detector ?? {}) };
+  // Upgrade legacy overly-sensitive detector defaults saved in IndexedDB.
+  if (s.detector.onsetMinSnrDb < 12) s.detector.onsetMinSnrDb = DEFAULT_DETECTOR_PARAMS.onsetMinSnrDb;
+  if (s.detector.yinThreshold < 0.16) s.detector.yinThreshold = DEFAULT_DETECTOR_PARAMS.yinThreshold;
+  if (s.detector.wrongNoteThreshold < 0.6) s.detector.wrongNoteThreshold = DEFAULT_DETECTOR_PARAMS.wrongNoteThreshold;
   s.range = { ...DEFAULT_SETTINGS.range, ...(stored?.range ?? {}) };
   return s;
 }

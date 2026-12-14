@@ -118,8 +118,9 @@ class Runtime {
     this.applyMidiOut();
     if (this.mic) {
       const defaultLatency = eng ? eng.outputLatency + 0.012 : 0.03;
+      const clampedTuning = Math.max(-50, Math.min(50, c.tuningCents ?? 0));
       this.mic.setTracker({
-        a4: 440 * Math.pow(2, (c.tuningCents ?? 0) / 1200),
+        a4: 440 * Math.pow(2, clampedTuning / 1200),
         octaveOffset: s.octaveOffset + (c.octaveOffset ?? 0),
         latency: c.latencySec ?? defaultLatency,
         medianFrames: s.detector.medianFrames,
@@ -143,6 +144,12 @@ class Runtime {
         calibratedFloorDb: c.noiseFloorDb ?? null,
         pitchFrame: s.range.low < 31 ? 4096 : 2048,
       });
+      this.mic.ai.setParams({
+        minSnrDb: s.detector.onsetMinSnrDb,
+        octaveOffset: s.octaveOffset + (c.octaveOffset ?? 0),
+        range: s.range,
+      });
+      this.mic.setUseAi(s.micEngine === 'ai', s.detector.onsetMinSnrDb);
     }
   }
 
@@ -156,6 +163,7 @@ class Runtime {
       analyzer: { spectrumEvery: 2, pitchFrame: s.range.low < 31 ? 4096 : 2048 },
       tracker: {},
     });
+    mic.useAi = s.micEngine === 'ai';
     this.mic = mic;
     this.register(mic);
     mic.onStatus((st) => this.micStatus.emit(st));

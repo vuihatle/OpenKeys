@@ -34,15 +34,15 @@ export function defaultAnalyzerConfig(sampleRate: number): AnalyzerConfig {
     hop: sampleRate > 60000 ? 512 : 256,
     pitchFrame: sampleRate > 60000 ? 4096 : 2048,
     pitchAlgorithm: 'yin',
-    yinThreshold: 0.12,
+    yinThreshold: 0.18,
     mpmK: 0.9,
     onsetMedianFrames: 24,
-    onsetMultiplier: 2.0,
-    onsetDelta: 0.12,
+    onsetMultiplier: 1.9,
+    onsetDelta: 0.16,
     onsetMinGap: 0.03,
     spectrumEvery: 2,
-    onsetMinSnrDb: 10,
-    onsetWeakRatio: 0.4,
+    onsetMinSnrDb: 15,
+    onsetWeakRatio: 0.5,
     riseWeight: 0.04,
     calibratedFloorDb: null,
   };
@@ -82,6 +82,8 @@ export class MicAnalyzer {
   private blockHops = 0;
   /** Offset from the decided ODF frame time to the actual attack (s), measured on piano samples. */
   onsetBias: number;
+  /** Ignore initial ring-buffer/floor warmup frames so mic startup never fires a ghost note. */
+  private readonly warmupHops: number;
 
   constructor(cfg: AnalyzerConfig) {
     this.cfg = cfg;
@@ -99,6 +101,8 @@ export class MicAnalyzer {
     this.odfBuf = new Float64Array(ODF_SIZE);
     this.pitchBuf = new Float64Array(cfg.pitchFrame);
     this.onsetBias = (0.35 * ODF_SIZE) / cfg.sampleRate;
+    this.warmupHops = Math.round((0.35 * cfg.sampleRate) / cfg.hop);
+    if (cfg.calibratedFloorDb !== null) this.floorDb = cfg.calibratedFloorDb;
   }
 
   /** Updates tunable parameters without losing state. */
@@ -147,6 +151,21 @@ export class MicAnalyzer {
 
   private sample(back: number): number {
     return this.ring[(this.write - 1 - back) & this.mask];
+  }
+
+  /** Spectral crest factor (peak / mean magnitude in 45 Hz–4.5 kHz): high for tonal notes, low for wind/noise. */
+  private spectralCrest(): number {
+    const mag = this.flux.mag;
+    const hi = Math.min(mag.length - 1, Math.round((4500 * ODF_SIZE) / this.cfg.sampleRate));
+    if (hi <= 2) return 10;
+    let sum = 0;
+    let peak = 0;
+    for (let k = 1; k <= hi; k++) {
+      const v = mag[k];
+      sum += v;
+      if (v > peak) peak = v;
+    }
+    return peak / (sum / hi + 1e-12);
   }
 
   private analyzeHop(time: number): AnalysisFrame {
@@ -208,11 +227,13 @@ export class MicAnalyzer {
       const hopRise = rmsDb - Math.max(rh[rh.length - 2], rh[rh.length - 3]);
       if (hopRise > 4 && rmsDb - this.floorDb > cfg.onsetMinSnrDb * 0.6) odf += 0.75 * cfg.riseWeight * (hopRise - 4);
     }
-    const decision = this.picker.push(odf, this.filled >= ODF_SIZE);
+    const warmedUp = this.hopCount > this.warmupHops;
+    const decision = this.picker.push(odf, warmedUp && this.filled >= ODF_SIZE);
+    const crest = this.spectralCrest();
     let onset = false;
     let onsetTime = 0;
     let onsetStrength = 0;
-    if (decision) {
+    if (decision && warmedUp && crest >= 4.0) {
       // The decided frame is `post` hops ago; require the level to stand out from the floor.
       const back = this.picker.post;
       const idx = this.recentRms.length - 1 - back;
@@ -242,7 +263,7 @@ export class MicAnalyzer {
     // Pitch.
     let p: PitchEstimate = { freq: 0, clarity: 0, octaveAmbiguous: false };
     const pf = cfg.pitchFrame;
-    if (this.filled >= pf && levelDb - this.floorDb > 6) {
+    if (warmedUp && this.filled >= pf && levelDb - this.floorDb > 6 && crest >= 4.0) {
       for (let i = 0; i < pf; i++) this.pitchBuf[i] = this.sample(pf - 1 - i);
       p = cfg.pitchAlgorithm === 'mpm' ? this.mpm.estimate(this.pitchBuf) : this.yin.estimate(this.pitchBuf);
     }
